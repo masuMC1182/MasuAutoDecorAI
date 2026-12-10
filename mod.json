@@ -1,0 +1,35 @@
+{
+  "geode": "6.0.0",
+  "gd": {
+    "win": "2.2091",
+    "mac": "2.2091",
+    "android": "2.2091",
+    "ios": "2.2091"
+  },
+  "id": "masumc.auto-decor",
+  "name": "masu AutoDecor AI",
+  "version": "v0.1.0",
+  "developer": "masuMC",
+  "description": "Describe decorations in natural language and add AI-planned decoration around selected level objects.",
+  "settings": {
+    "gemini-key": {
+      "name": "Gemini API Key",
+      "description": "Your own Gemini API key. This development version sends it directly to Google's API. Do not share screenshots of this setting.",
+      "type": "string",
+      "default": ""
+    },
+    "gemini-model": {
+      "name": "Gemini Model",
+      "description": "Gemini model ID. Availability may depend on your account and region.",
+      "type": "string",
+      "default": "gemini-3.5-flash-lite"
+    },
+    "max-deco": {
+      "name": "Max decorations per run",
+      "type": "int",
+      "default": 40,
+      "min": 1,
+      "max": 100
+    }
+  }
+}
