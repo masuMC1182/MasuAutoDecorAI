@@ -226,16 +226,18 @@ protected:
             m_anchor.x, m_anchor.y, limit, objectInfo, userPrompt
         );
         auto requestData = matjson::makeObject({
-            {"contents", matjson::makeArray({
-                matjson::makeObject({{"parts", matjson::makeArray({
-                    matjson::makeObject({{"text", systemPrompt}})
-                })}})
-            })},
-            {"generationConfig", matjson::makeObject({
-                {"responseMimeType", "application/json"},
-                {"maxOutputTokens", 2048}
+    {"contents", matjson::Value(std::vector<matjson::Value>{
+        matjson::makeObject({
+            {"parts", matjson::Value(std::vector<matjson::Value>{
+                matjson::makeObject({{"text", systemPrompt}})
             })}
-        });
+        })
+    })},
+    {"generationConfig", matjson::makeObject({
+        {"responseMimeType", "application/json"},
+        {"maxOutputTokens", 2048}
+    })}
+});
 
         std::string model = sanitizeModel(
             Mod::get()->getSettingValue<std::string>("gemini-model"));
