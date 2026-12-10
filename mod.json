@@ -8,40 +8,19 @@
   },
   "id": "masumc.auto-decor",
   "name": "masu AutoDecor AI",
-  "version": "v0.2.0",
+  "version": "v0.3.0",
   "developer": "masuMC",
-  "description": "masuAI: bring your own provider, model and API key to generate safe decorative objects in the GD editor.",
+  "description": "masuAI Groq-only decoration assistant for the Geometry Dash editor. Bring your own Groq API key.",
   "settings": {
-    "ai-provider": {
-      "name": "masuAI Provider",
-      "description": "Choose the AI company for your own API key. Different providers require different keys.",
-      "type": "string",
-      "default": "OpenAI",
-      "one-of": [
-        "OpenAI",
-        "Gemini",
-        "Claude",
-        "Groq",
-        "OpenRouter",
-        "DeepSeek",
-        "Custom (OpenAI-compatible)"
-      ]
-    },
     "ai-model": {
-      "name": "masuAI Model ID",
-      "description": "Exact API model ID from your provider (e.g. gpt-4.1-mini for OpenAI). Change this when switching providers.",
+      "name": "Groq Model ID",
+      "description": "Groq-hosted model ID. Default GPT-OSS 20B supports strict structured JSON.",
       "type": "string",
-      "default": ""
+      "default": "openai/gpt-oss-20b"
     },
     "ai-key": {
-      "name": "masuAI API Key",
-      "description": "Your personal API key. Stored in local Geode settings and sent directly to your chosen API service. NEVER share it or commit it to GitHub. Not masked/encrypted by this mod.",
-      "type": "string",
-      "default": ""
-    },
-    "custom-endpoint": {
-      "name": "Custom API HTTPS URL",
-      "description": "Only for Custom (OpenAI-compatible). Full trusted HTTPS chat/completions URL. Your key will be sent there, so verify the provider.",
+      "name": "Groq API Key",
+      "description": "Your own GroqCloud API key. Stored in local Geode settings as plain text. Do not share or commit it.",
       "type": "string",
       "default": ""
     },

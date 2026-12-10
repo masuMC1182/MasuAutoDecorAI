@@ -1,7 +1,7 @@
 // masu AutoDecor AI — independently authored Geode v6 proof of concept.
-// Scope: select editor objects, request a plan from the user-selected API,
+// Scope: select editor objects, request a plan from Groq API,
 // validate a strict decorative object allowlist, and place additions.
-// This version has not yet been compiled or device-tested.
+// This version still requires Geode build and real-device validation.
 
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EditorUI.hpp>
@@ -51,20 +51,11 @@ namespace {
         return true;
     }
 
-    bool validCustomURL(std::string const& url) {
-        // API credentials must only be sent to an HTTPS endpoint.
-        if (url.size() < 12 || url.size() > 512 || url.rfind("https://", 0) != 0) return false;
-        for (unsigned char c : url) {
-            if (std::isspace(c) || c < 32 || c == '#' || c == '@' || c == '\\') return false;
-        }
-        return true;
-    }
-
     matjson::Value asArrayValue(std::initializer_list<matjson::Value> values) {
         return matjson::Value(std::vector<matjson::Value>(values));
     }
 
-    // All providers must produce the same restrictive decoration-plan JSON.
+    // Parse only decoration-plan JSON and enforce a local object ID allowlist.
     std::vector<Decoration> parseDecorationText(std::string text, int limit) {
         std::vector<Decoration> out;
         // Accept the occasional fenced response when a model ignores JSON-only instructions.
@@ -106,30 +97,8 @@ namespace {
         return out;
     }
 
-    // Get the model's text from a supported provider's envelope.
-    std::string extractAIText(matjson::Value const& response, std::string const& provider) {
-        if (provider == "Gemini") {
-            auto candidatesResult = response["candidates"].asArray();
-            if (candidatesResult.isErr()) return "";
-            auto const& candidates = candidatesResult.unwrap();
-            if (candidates.empty()) return "";
-            auto partsResult = candidates.front()["content"]["parts"].asArray();
-            if (partsResult.isErr()) return "";
-            auto const& parts = partsResult.unwrap();
-            if (parts.empty()) return "";
-            return parts.front()["text"].asString().unwrapOr("");
-        }
-        if (provider == "Claude") {
-            auto contentResult = response["content"].asArray();
-            if (contentResult.isErr()) return "";
-            for (auto const& block : contentResult.unwrap()) {
-                if (block["type"].asString().unwrapOr("") == "text") {
-                    return block["text"].asString().unwrapOr("");
-                }
-            }
-            return "";
-        }
-        // OpenAI / OpenAI-compatible chat completions.
+    // Groq uses the OpenAI-compatible Chat Completions response envelope.
+    std::string extractGroqText(matjson::Value const& response) {
         auto choicesResult = response["choices"].asArray();
         if (choicesResult.isErr()) return "";
         auto const& choices = choicesResult.unwrap();
@@ -137,13 +106,46 @@ namespace {
         return choices.front()["message"]["content"].asString().unwrapOr("");
     }
 
-    std::string endpointFor(std::string const& provider) {
-        if (provider == "OpenAI") return "https://api.openai.com/v1/chat/completions";
-        if (provider == "Groq") return "https://api.groq.com/openai/v1/chat/completions";
-        if (provider == "OpenRouter") return "https://openrouter.ai/api/v1/chat/completions";
-        if (provider == "DeepSeek") return "https://api.deepseek.com/chat/completions";
-        if (provider == "Claude") return "https://api.anthropic.com/v1/messages";
-        return "";
+    // Groq supports strict JSON schema for GPT-OSS 20B/120B, and JSON object
+    // mode for other compatible models. The strict schema prevents invented IDs
+    // and missing object fields from silently breaking the decoration parser.
+    matjson::Value groqResponseFormat(std::string const& model) {
+        if (model != "openai/gpt-oss-20b" && model != "openai/gpt-oss-120b") {
+            return matjson::makeObject({{"type", "json_object"}});
+        }
+        auto schema = matjson::makeObject({
+            {"type", "object"},
+            {"properties", matjson::makeObject({
+                {"objects", matjson::makeObject({
+                    {"type", "array"},
+                    {"items", matjson::makeObject({
+                        {"type", "object"},
+                        {"properties", matjson::makeObject({
+                            {"id", matjson::makeObject({
+                                {"type", "integer"},
+                                {"enum", asArrayValue({495,496,497,498,499,500,501,502,503,504,505})}
+                            })},
+                            {"dx", matjson::makeObject({{"type", "number"}})},
+                            {"dy", matjson::makeObject({{"type", "number"}})},
+                            {"scale", matjson::makeObject({{"type", "number"}})},
+                            {"rotation", matjson::makeObject({{"type", "number"}})}
+                        })},
+                        {"required", asArrayValue({"id", "dx", "dy", "scale", "rotation"})},
+                        {"additionalProperties", false}
+                    })}
+                })}
+            })},
+            {"required", asArrayValue({"objects"})},
+            {"additionalProperties", false}
+        });
+        return matjson::makeObject({
+            {"type", "json_schema"},
+            {"json_schema", matjson::makeObject({
+                {"name", "gd_decoration_plan"},
+                {"strict", true},
+                {"schema", schema}
+            })}
+        });
     }
 
 }
@@ -184,7 +186,7 @@ protected:
         m_textInput->setString("neon glow with decorative particles");
         addChild(m_textInput);
 
-        m_status = CCLabelBMFont::create("masuAI: set provider / model / key in settings", "chatFont.fnt");
+        m_status = CCLabelBMFont::create("masuAI / Groq: set API key and model in Settings", "chatFont.fnt");
         m_status->setScale(0.53f);
         m_status->setPosition({center.x, center.y - 29.f});
         addChild(m_status);
@@ -231,15 +233,14 @@ protected:
             status("Editor unavailable");
             return;
         }
-        std::string provider = Mod::get()->getSettingValue<std::string>("ai-provider");
         std::string key = Mod::get()->getSettingValue<std::string>("ai-key");
         std::string model = Mod::get()->getSettingValue<std::string>("ai-model");
         if (key.empty()) {
-            status("Set your own API key in masuAI settings");
+            status("Set your Groq API key in mod settings");
             return;
         }
         if (!validModel(model)) {
-            status("Set a valid model ID in masuAI settings");
+            status("Set a valid Groq model ID in settings");
             return;
         }
         std::string userPrompt = m_textInput->getString();
@@ -281,111 +282,68 @@ protected:
         }
         std::string systemPrompt = fmt::format(
             "You design NON-GAMEPLAY decorative objects for Geometry Dash 2.2091. "
-            "Return ONLY a JSON object {{\"objects\":[{{\"id\":503,\"dx\":0,\"dy\":35,\"scale\":1,\"rotation\":0}}]}}. "
+            "Return ONLY valid JSON following the specified objects schema. "
+            "Example: {{\"objects\":[{{\"id\":503,\"dx\":0,\"dy\":35,\"scale\":1,\"rotation\":0}}]}}. "
             "dx/dy are WORLD-UNIT OFFSETS relative to the selected anchor ({:.0f},{:.0f}), NOT absolute positions. "
             "Allowed decoration IDs ONLY: 495 pulsing square, 496 pulsing hollow square, "
             "497 pulsing circle, 498 chain link, 499 chain base, 500 pipe, 501 pipe corner, "
             "502 decor corner, 503 straight medium glow, 504 outer corner glow, 505 inner corner glow. "
-            "Use between 5 and {} objects, x offsets within [-240,240], y offsets within [-180,180], "
+            "Use between 1 and {} objects, x offsets within [-240,240], y offsets within [-180,180], "
             "scale between 0.3 and 2.0. Avoid covering gameplay hazards, portals, or the path; "
             "emphasize readable edge/glow accents; do not change original objects. "
             "Selected: {}. User request: {}",
             m_anchor.x, m_anchor.y, limit, objectInfo, userPrompt
         );
+        // Groq-only: credentials are never sent to other AI providers.
+        constexpr char const* groqURL = "https://api.groq.com/openai/v1/chat/completions";
         auto req = web::WebRequest();
         req.header("Content-Type", "application/json");
-        matjson::Value requestData;
-        std::string url;
-        if (provider == "Gemini") {
-            url = "https://generativelanguage.googleapis.com/v1beta/models/" +
-                  model + ":generateContent";
-            req.header("x-goog-api-key", key);
-            requestData = matjson::makeObject({
-                {"contents", asArrayValue({
-                    matjson::makeObject({
-                        {"parts", asArrayValue({matjson::makeObject({{"text", systemPrompt}})})}
-                    })
-                })},
-                {"generationConfig", matjson::makeObject({
-                    {"responseMimeType", "application/json"},
-                    {"maxOutputTokens", 2048}
-                })}
-            });
-        } else if (provider == "Claude") {
-            url = endpointFor(provider);
-            req.header("x-api-key", key);
-            req.header("anthropic-version", "2023-06-01");
-            requestData = matjson::makeObject({
-                {"model", model},
-                {"max_tokens", 2048},
-                {"messages", asArrayValue({
-                    matjson::makeObject({{"role", "user"}, {"content", systemPrompt}})
-                })}
-            });
-        } else {
-            url = provider == "Custom (OpenAI-compatible)" ?
-                Mod::get()->getSettingValue<std::string>("custom-endpoint") :
-                endpointFor(provider);
-            if (!validCustomURL(url)) {
-                status("Custom endpoint must be a trusted HTTPS URL");
-                return;
-            }
-            req.header("Authorization", "Bearer " + key);
-            requestData = matjson::makeObject({
-                {"model", model},
-                {"messages", asArrayValue({
-                    matjson::makeObject({{"role", "user"}, {"content", systemPrompt}})
-                })}
-            });
-        }
-        if (url.empty()) {
-            status("Unsupported provider - choose one in settings");
-            return;
-        }
-        // Explicitly serialize the final request body so we can validate
-        // the exact JSON object before Geode sends it.
-        if (provider != "Gemini") {
-            // OpenAI-compatible and Anthropic APIs require a model field.
-            requestData.set("model", model);
+        req.header("Authorization", "Bearer " + key);
+        matjson::Value requestData = matjson::makeObject({
+            {"model", model},
+            {"messages", asArrayValue({
+                matjson::makeObject({{"role", "user"}, {"content", systemPrompt}})
+            })},
+            {"response_format", groqResponseFormat(model)},
+            {"max_completion_tokens", 4096}
+        });
+        if (model == "openai/gpt-oss-20b" || model == "openai/gpt-oss-120b") {
+            requestData.set("reasoning_effort", "low");
         }
         auto serializedBody = requestData.dump(matjson::NO_INDENTATION);
         auto validatedBody = matjson::parse(serializedBody);
-        if (validatedBody.isErr()) {
-            status("masuAI: could not serialize JSON");
-            return;
-        }
-        if (provider != "Gemini" &&
+        if (validatedBody.isErr() ||
             validatedBody.unwrap()["model"].asString().unwrapOr("") != model) {
-            status("masuAI: model missing from request JSON");
+            status("masuAI: Groq request JSON is invalid");
             return;
         }
-        // Do not log request body: it may contain personal level details.
         req.bodyString(serializedBody);
         auto outgoingBody = req.getBody();
         if (!outgoingBody || outgoingBody->empty()) {
-            status("masuAI: HTTP body is empty");
+            status("masuAI: HTTP request body is empty");
             return;
         }
         req.timeout(asp::Duration::fromSecs(45));
         m_busy = true;
-        status("masuAI: generating decorations...");
+        status("masuAI / Groq: generating decorations...");
 
-        m_request.spawn("Generate GD decorations", req.post(url),
-            [this, limit, provider](web::WebResponse response) {
+        m_request.spawn("Generate GD decorations", req.post(groqURL),
+            [this, limit](web::WebResponse response) {
                 m_busy = false;
                 if (!response.ok()) {
-                    std::string reason = "Unknown API error";
-                    auto err = response.json();
-                    if (err.isOk()) {
-                        reason = err.unwrap()["error"]["message"].asString().unwrapOr(reason);
+                    // Show provider diagnostic without logging keys or request data.
+                    std::string reason = "Check Groq API key / model / limits";
+                    auto errorJSON = response.json();
+                    if (errorJSON.isOk()) {
+                        reason = errorJSON.unwrap()["error"]["message"].asString().unwrapOr(reason);
                     }
-                    if (reason.size() > 260) reason.resize(260);
-                    for (char& c : reason) {
-                        if (c == '\n' || c == '\r' || c == '\t') c = ' ';
+                    if (reason.size() > 230) reason.resize(230);
+                    for (char& ch : reason) {
+                        if (ch == '\n' || ch == '\r' || ch == '\t') ch = ' ';
                     }
-                    status(fmt::format("masuAI HTTP {}", response.code()).c_str());
+                    status(fmt::format("Groq HTTP {}", response.code()).c_str());
                     FLAlertLayer::create(
-                        "masuAI API error",
+                        "masuAI / Groq API Error",
                         fmt::format("HTTP {}: {}", response.code(), reason),
                         "OK"
                     )->show();
@@ -396,10 +354,20 @@ protected:
                     status("Invalid JSON from AI server");
                     return;
                 }
-                auto text = extractAIText(decoded.unwrap(), provider);
+                auto text = extractGroqText(decoded.unwrap());
+                if (text.empty()) {
+                    status("Groq returned no text. Check model output.");
+                    return;
+                }
                 auto plan = parseDecorationText(text, limit);
                 if (plan.empty()) {
-                    status("No valid decorative objects returned");
+                    // JSON might be malformed, empty, or contain disallowed IDs.
+                    auto parsed = matjson::parse(text);
+                    if (parsed.isErr()) {
+                        status("Groq response was not valid JSON");
+                    } else {
+                        status("Groq returned no allowed decoration objects");
+                    }
                     return;
                 }
                 if (!m_ui || !m_ui->m_editorLayer) {
