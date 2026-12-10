@@ -1,7 +1,7 @@
 // masu AutoDecor AI — independently authored Geode v6 proof of concept.
-// Scope: select some editor objects; send their rough positions and user request
-// to Gemini; validate a strict decorative object allowlist; place additions.
-// This source has not yet been compiled or device-tested.
+// Scope: select editor objects, request a plan from the user-selected API,
+// validate a strict decorative object allowlist, and place additions.
+// This version has not yet been compiled or device-tested.
 
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EditorUI.hpp>
@@ -9,6 +9,8 @@
 #include <Geode/utils/web.hpp>
 #include <Geode/utils/async.hpp>
 #include <algorithm>
+#include <cctype>
+#include <initializer_list>
 #include <cmath>
 #include <chrono>
 #include <string>
@@ -40,35 +42,47 @@ namespace {
         return std::max(low, std::min(high, n));
     }
 
-    std::string sanitizeModel(std::string model) {
-        if (model.empty() || model.size() > 64) return "gemini-3.5-flash-lite";
+    bool validModel(std::string const& model) {
+        if (model.empty() || model.size() > 128) return false;
         for (unsigned char c : model) {
-            if (!(std::isalnum(c) || c == '-' || c == '_' || c == '.')) {
-                return "gemini-3.5-flash-lite";
-            }
+            if (!(std::isalnum(c) || c == '/' || c == '-' ||
+                  c == '_' || c == '.' || c == ':')) return false;
         }
-        return model;
+        return true;
     }
 
-    // Gemini's outer response includes a string containing inner JSON.
-    std::vector<Decoration> parseResponse(matjson::Value const& response, int limit) {
+    bool validCustomURL(std::string const& url) {
+        // API credentials must only be sent to an HTTPS endpoint.
+        if (url.size() < 12 || url.size() > 512 || url.rfind("https://", 0) != 0) return false;
+        for (unsigned char c : url) {
+            if (std::isspace(c) || c < 32 || c == '#' || c == '@' || c == '\\') return false;
+        }
+        return true;
+    }
+
+    matjson::Value asArrayValue(std::initializer_list<matjson::Value> values) {
+        return matjson::Value(std::vector<matjson::Value>(values));
+    }
+
+    // All providers must produce the same restrictive decoration-plan JSON.
+    std::vector<Decoration> parseDecorationText(std::string text, int limit) {
         std::vector<Decoration> out;
-        auto candidatesResult = response["candidates"].asArray();
-        if (candidatesResult.isErr()) return out;
-        auto const& candidates = candidatesResult.unwrap();
-        if (candidates.empty()) return out;
-        auto partsResult = candidates.front()["content"]["parts"].asArray();
-        if (partsResult.isErr()) return out;
-        auto const& parts = partsResult.unwrap();
-        if (parts.empty()) return out;
-        auto text = parts.front()["text"].asString().unwrapOr("");
+        // Accept the occasional fenced response when a model ignores JSON-only instructions.
+        if (auto fence = text.find("```"); fence != std::string::npos) {
+            auto openEnd = text.find('\n', fence);
+            auto close = text.find("```", openEnd == std::string::npos ? fence + 3 : openEnd + 1);
+            if (openEnd != std::string::npos && close != std::string::npos) {
+                text = text.substr(openEnd + 1, close - openEnd - 1);
+            }
+        }
         auto planResult = matjson::parse(text);
         if (planResult.isErr()) return out;
         auto objectsResult = planResult.unwrap()["objects"].asArray();
         if (objectsResult.isErr()) return out;
         auto const& objects = objectsResult.unwrap();
         for (auto const& object : objects) {
-            if (!object.isObject() || static_cast<int>(out.size()) >= limit) break;
+            if (static_cast<int>(out.size()) >= limit) break;
+            if (!object.isObject()) continue;
             int id = static_cast<int>(object["id"].asInt().unwrapOr(0));
             if (!isSafeDecoration(id)) continue;
             auto valueNum = [](matjson::Value const& val, double fallback) -> double {
@@ -91,6 +105,47 @@ namespace {
         }
         return out;
     }
+
+    // Get the model's text from a supported provider's envelope.
+    std::string extractAIText(matjson::Value const& response, std::string const& provider) {
+        if (provider == "Gemini") {
+            auto candidatesResult = response["candidates"].asArray();
+            if (candidatesResult.isErr()) return "";
+            auto const& candidates = candidatesResult.unwrap();
+            if (candidates.empty()) return "";
+            auto partsResult = candidates.front()["content"]["parts"].asArray();
+            if (partsResult.isErr()) return "";
+            auto const& parts = partsResult.unwrap();
+            if (parts.empty()) return "";
+            return parts.front()["text"].asString().unwrapOr("");
+        }
+        if (provider == "Claude") {
+            auto contentResult = response["content"].asArray();
+            if (contentResult.isErr()) return "";
+            for (auto const& block : contentResult.unwrap()) {
+                if (block["type"].asString().unwrapOr("") == "text") {
+                    return block["text"].asString().unwrapOr("");
+                }
+            }
+            return "";
+        }
+        // OpenAI / OpenAI-compatible chat completions.
+        auto choicesResult = response["choices"].asArray();
+        if (choicesResult.isErr()) return "";
+        auto const& choices = choicesResult.unwrap();
+        if (choices.empty()) return "";
+        return choices.front()["message"]["content"].asString().unwrapOr("");
+    }
+
+    std::string endpointFor(std::string const& provider) {
+        if (provider == "OpenAI") return "https://api.openai.com/v1/chat/completions";
+        if (provider == "Groq") return "https://api.groq.com/openai/v1/chat/completions";
+        if (provider == "OpenRouter") return "https://openrouter.ai/api/v1/chat/completions";
+        if (provider == "DeepSeek") return "https://api.deepseek.com/chat/completions";
+        if (provider == "Claude") return "https://api.anthropic.com/v1/messages";
+        return "";
+    }
+
 }
 
 class DecorPopup : public FLAlertLayer {
@@ -100,7 +155,7 @@ protected:
     CCLabelBMFont* m_status = nullptr;
     async::TaskHolder<web::WebResponse> m_request;
     bool m_busy = false;
-    CCPoint m_anchor = {0.f, 0.f};
+    CCPoint m_anchor = cocos2d::CCPoint{0.f, 0.f};
 
     bool init(EditorUI* editorUI) {
         if (!FLAlertLayer::init(75)) return false;
@@ -129,8 +184,8 @@ protected:
         m_textInput->setString("neon glow with decorative particles");
         addChild(m_textInput);
 
-        m_status = CCLabelBMFont::create("Gemini key: Geode > Mods > Settings", "chatFont.fnt");
-        m_status->setScale(0.6f);
+        m_status = CCLabelBMFont::create("masuAI: set provider / model / key in settings", "chatFont.fnt");
+        m_status->setScale(0.53f);
         m_status->setPosition({center.x, center.y - 29.f});
         addChild(m_status);
 
@@ -176,9 +231,15 @@ protected:
             status("Editor unavailable");
             return;
         }
-        std::string key = Mod::get()->getSettingValue<std::string>("gemini-key");
+        std::string provider = Mod::get()->getSettingValue<std::string>("ai-provider");
+        std::string key = Mod::get()->getSettingValue<std::string>("ai-key");
+        std::string model = Mod::get()->getSettingValue<std::string>("ai-model");
         if (key.empty()) {
-            status("Set Gemini API Key in mod settings");
+            status("Set your own API key in masuAI settings");
+            return;
+        }
+        if (!validModel(model)) {
+            status("Set a valid model ID in masuAI settings");
             return;
         }
         std::string userPrompt = m_textInput->getString();
@@ -210,7 +271,7 @@ protected:
             sumY += obj->getPositionY();
         }
         m_anchor = cocos2d::CCPoint{static_cast<float>(sumX / selection.size()),
-                    static_cast<float>(sumY / selection.size())};
+                                    static_cast<float>(sumY / selection.size())};
 
         int limit = std::clamp(Mod::get()->getSettingValue<int>("max-deco"), 1, 100);
         std::string objectInfo;
@@ -231,38 +292,67 @@ protected:
             "Selected: {}. User request: {}",
             m_anchor.x, m_anchor.y, limit, objectInfo, userPrompt
         );
-        auto requestData = matjson::makeObject({
-    {"contents", matjson::Value(std::vector<matjson::Value>{
-        matjson::makeObject({
-            {"parts", matjson::Value(std::vector<matjson::Value>{
-                matjson::makeObject({{"text", systemPrompt}})
-            })}
-        })
-    })},
-    {"generationConfig", matjson::makeObject({
-        {"responseMimeType", "application/json"},
-        {"maxOutputTokens", 2048}
-    })}
-});
-
-        std::string model = sanitizeModel(
-            Mod::get()->getSettingValue<std::string>("gemini-model"));
-        std::string url = "https://generativelanguage.googleapis.com/v1beta/models/" +
-                          model + ":generateContent";
         auto req = web::WebRequest();
-        req.header("x-goog-api-key", key);
         req.header("Content-Type", "application/json");
+        matjson::Value requestData;
+        std::string url;
+        if (provider == "Gemini") {
+            url = "https://generativelanguage.googleapis.com/v1beta/models/" +
+                  model + ":generateContent";
+            req.header("x-goog-api-key", key);
+            requestData = matjson::makeObject({
+                {"contents", asArrayValue({
+                    matjson::makeObject({
+                        {"parts", asArrayValue({matjson::makeObject({{"text", systemPrompt}})})}
+                    })
+                })},
+                {"generationConfig", matjson::makeObject({
+                    {"responseMimeType", "application/json"},
+                    {"maxOutputTokens", 2048}
+                })}
+            });
+        } else if (provider == "Claude") {
+            url = endpointFor(provider);
+            req.header("x-api-key", key);
+            req.header("anthropic-version", "2023-06-01");
+            requestData = matjson::makeObject({
+                {"model", model},
+                {"max_tokens", 2048},
+                {"messages", asArrayValue({
+                    matjson::makeObject({{"role", "user"}, {"content", systemPrompt}})
+                })}
+            });
+        } else {
+            url = provider == "Custom (OpenAI-compatible)" ?
+                Mod::get()->getSettingValue<std::string>("custom-endpoint") :
+                endpointFor(provider);
+            if (!validCustomURL(url)) {
+                status("Custom endpoint must be a trusted HTTPS URL");
+                return;
+            }
+            req.header("Authorization", "Bearer " + key);
+            requestData = matjson::makeObject({
+                {"model", model},
+                {"messages", asArrayValue({
+                    matjson::makeObject({{"role", "user"}, {"content", systemPrompt}})
+                })}
+            });
+        }
+        if (url.empty()) {
+            status("Unsupported provider - choose one in settings");
+            return;
+        }
         req.bodyJSON(requestData);
         req.timeout(asp::Duration::fromSecs(45));
         m_busy = true;
-        status("Asking Gemini...");
+        status("masuAI: generating decorations...");
 
         m_request.spawn("Generate GD decorations", req.post(url),
-            [this, limit](web::WebResponse response) {
+            [this, limit, provider](web::WebResponse response) {
                 m_busy = false;
                 if (!response.ok()) {
                     log::warn("AutoDecor API HTTP {}", response.code());
-                    status("AI request failed (see Geode log)");
+                    status(fmt::format("masuAI HTTP {}: check API settings", response.code()).c_str());
                     return;
                 }
                 auto decoded = response.json();
@@ -270,7 +360,8 @@ protected:
                     status("Invalid JSON from AI server");
                     return;
                 }
-                auto plan = parseResponse(decoded.unwrap(), limit);
+                auto text = extractAIText(decoded.unwrap(), provider);
+                auto plan = parseDecorationText(text, limit);
                 if (plan.empty()) {
                     status("No valid decorative objects returned");
                     return;

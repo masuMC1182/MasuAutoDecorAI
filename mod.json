@@ -8,21 +8,42 @@
   },
   "id": "masumc.auto-decor",
   "name": "masu AutoDecor AI",
-  "version": "v0.1.0",
+  "version": "v0.2.0",
   "developer": "masuMC",
-  "description": "Describe decorations in natural language and add AI-planned decoration around selected level objects.",
+  "description": "masuAI: bring your own provider, model and API key to generate safe decorative objects in the GD editor.",
   "settings": {
-    "gemini-key": {
-      "name": "Gemini API Key",
-      "description": "Your own Gemini API key. This development version sends it directly to Google's API. Do not share screenshots of this setting.",
+    "ai-provider": {
+      "name": "masuAI Provider",
+      "description": "Choose the AI company for your own API key. Different providers require different keys.",
+      "type": "string",
+      "default": "OpenAI",
+      "one-of": [
+        "OpenAI",
+        "Gemini",
+        "Claude",
+        "Groq",
+        "OpenRouter",
+        "DeepSeek",
+        "Custom (OpenAI-compatible)"
+      ]
+    },
+    "ai-model": {
+      "name": "masuAI Model ID",
+      "description": "Exact API model ID from your provider (e.g. gpt-4.1-mini for OpenAI). Change this when switching providers.",
       "type": "string",
       "default": ""
     },
-    "gemini-model": {
-      "name": "Gemini Model",
-      "description": "Gemini model ID. Availability may depend on your account and region.",
+    "ai-key": {
+      "name": "masuAI API Key",
+      "description": "Your personal API key. Stored in local Geode settings and sent directly to your chosen API service. NEVER share it or commit it to GitHub. Not masked/encrypted by this mod.",
       "type": "string",
-      "default": "gemini-3.5-flash-lite"
+      "default": ""
+    },
+    "custom-endpoint": {
+      "name": "Custom API HTTPS URL",
+      "description": "Only for Custom (OpenAI-compatible). Full trusted HTTPS chat/completions URL. Your key will be sent there, so verify the provider.",
+      "type": "string",
+      "default": ""
     },
     "max-deco": {
       "name": "Max decorations per run",
