@@ -351,8 +351,21 @@ protected:
             [this, limit, provider](web::WebResponse response) {
                 m_busy = false;
                 if (!response.ok()) {
-                    log::warn("AutoDecor API HTTP {}", response.code());
-                    status(fmt::format("masuAI HTTP {}: check API settings", response.code()).c_str());
+                    std::string reason = "Unknown API error";
+                    auto err = response.json();
+                    if (err.isOk()) {
+                        reason = err.unwrap()["error"]["message"].asString().unwrapOr(reason);
+                    }
+                    if (reason.size() > 260) reason.resize(260);
+                    for (char& c : reason) {
+                        if (c == '\n' || c == '\r' || c == '\t') c = ' ';
+                    }
+                    status(fmt::format("masuAI HTTP {}", response.code()).c_str());
+                    FLAlertLayer::create(
+                        "masuAI API error",
+                        fmt::format("HTTP {}: {}", response.code(), reason),
+                        "OK"
+                    )->show();
                     return;
                 }
                 auto decoded = response.json();
