@@ -245,7 +245,7 @@ protected:
         req.header("x-goog-api-key", key);
         req.header("Content-Type", "application/json");
         req.bodyJSON(requestData);
-        req.timeout(std::chrono::seconds(45));
+        req.timeout(asp::Duration::fromSecs(45));
         m_busy = true;
         status("Asking Gemini...");
 
