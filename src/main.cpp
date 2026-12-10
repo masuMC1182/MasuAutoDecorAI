@@ -342,7 +342,30 @@ protected:
             status("Unsupported provider - choose one in settings");
             return;
         }
-        req.bodyJSON(requestData);
+        // Explicitly serialize the final request body so we can validate
+        // the exact JSON object before Geode sends it.
+        if (provider != "Gemini") {
+            // OpenAI-compatible and Anthropic APIs require a model field.
+            requestData.set("model", model);
+        }
+        auto serializedBody = requestData.dump(matjson::NO_INDENTATION);
+        auto validatedBody = matjson::parse(serializedBody);
+        if (validatedBody.isErr()) {
+            status("masuAI: could not serialize JSON");
+            return;
+        }
+        if (provider != "Gemini" &&
+            validatedBody.unwrap()["model"].asString().unwrapOr("") != model) {
+            status("masuAI: model missing from request JSON");
+            return;
+        }
+        // Do not log request body: it may contain personal level details.
+        req.bodyString(serializedBody);
+        auto outgoingBody = req.getBody();
+        if (!outgoingBody || outgoingBody->empty()) {
+            status("masuAI: HTTP body is empty");
+            return;
+        }
         req.timeout(asp::Duration::fromSecs(45));
         m_busy = true;
         status("masuAI: generating decorations...");
