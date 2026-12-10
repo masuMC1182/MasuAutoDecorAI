@@ -8,9 +8,9 @@
   },
   "id": "masumc.auto-decor",
   "name": "masu AutoDecor AI",
-  "version": "v0.3.0",
+  "version": "v0.4.0",
   "developer": "masuMC",
-  "description": "masuAI Groq-only decoration assistant for the Geometry Dash editor. Bring your own Groq API key.",
+  "description": "masuAI / Groq Japanese-prompt decoration preview for Geometry Dash. Narrow safe object palette; confirm before apply.",
   "settings": {
     "ai-model": {
       "name": "Groq Model ID",
@@ -27,9 +27,9 @@
     "max-deco": {
       "name": "Max decorations per run",
       "type": "int",
-      "default": 40,
+      "default": 12,
       "min": 1,
-      "max": 100
+      "max": 30
     }
   }
 }

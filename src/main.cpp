@@ -31,8 +31,7 @@ namespace {
         // Curated from Geometry Dash object IDs: glow, pulse, chains,
         // and decorative geometric segments. Never trust IDs from the AI.
         switch (id) {
-            case 495: case 496: case 497: case 498: case 499:
-            case 500: case 501: case 502: case 503: case 504: case 505:
+            case 503: case 504: case 505:
                 return true;
             default: return false;
         }
@@ -88,11 +87,19 @@ namespace {
             double rotation = valueNum(object["rotation"], 0.0);
             if (!std::isfinite(dx) || !std::isfinite(dy) ||
                 !std::isfinite(scale) || !std::isfinite(rotation)) continue;
-            out.push_back({id,
+            Decoration candidate{id,
                            clampf(static_cast<float>(dx), -240.f, 240.f),
                            clampf(static_cast<float>(dy), -180.f, 180.f),
-                           clampf(static_cast<float>(scale), 0.3f, 2.f),
-                           clampf(static_cast<float>(rotation), -360.f, 360.f)});
+                           clampf(static_cast<float>(scale), 0.25f, 1.25f),
+                           clampf(static_cast<float>(rotation), -360.f, 360.f)};
+            // Reject repeats and dense stacks even if the model asks for them.
+            bool overlapping = false;
+            for (auto const& existing : out) {
+                auto x = existing.dx - candidate.dx;
+                auto y = existing.dy - candidate.dy;
+                if (x * x + y * y < 24.f * 24.f) { overlapping = true; break; }
+            }
+            if (!overlapping) out.push_back(candidate);
         }
         return out;
     }
@@ -123,7 +130,7 @@ namespace {
                         {"properties", matjson::makeObject({
                             {"id", matjson::makeObject({
                                 {"type", "integer"},
-                                {"enum", asArrayValue({495,496,497,498,499,500,501,502,503,504,505})}
+                                {"enum", asArrayValue({503,504,505})}
                             })},
                             {"dx", matjson::makeObject({{"type", "number"}})},
                             {"dy", matjson::makeObject({{"type", "number"}})},
@@ -157,6 +164,7 @@ protected:
     CCLabelBMFont* m_status = nullptr;
     async::TaskHolder<web::WebResponse> m_request;
     bool m_busy = false;
+    std::vector<Decoration> m_pending;
     CCPoint m_anchor = cocos2d::CCPoint{0.f, 0.f};
 
     bool init(EditorUI* editorUI) {
@@ -183,7 +191,7 @@ protected:
 
         m_textInput = TextInput::create(300.f, "e.g. glowing cyberpunk decoration", "chatFont.fnt");
         m_textInput->setPosition({center.x, center.y + 13.f});
-        m_textInput->setString("neon glow with decorative particles");
+        m_textInput->setString("blue neon glow, sparse and clean");
         addChild(m_textInput);
 
         m_status = CCLabelBMFont::create("masuAI / Groq: set API key and model in Settings", "chatFont.fnt");
@@ -199,14 +207,21 @@ protected:
         generateSprite->setScale(0.85f);
         auto generate = CCMenuItemSpriteExtra::create(generateSprite, this,
                                                        menu_selector(DecorPopup::onGenerate));
-        generate->setPosition({75.f, -77.f});
+        generate->setPosition({18.f, -77.f});
         buttons->addChild(generate);
+
+        auto applySprite = ButtonSprite::create("Apply", "goldFont.fnt", "GJ_button_02.png");
+        applySprite->setScale(0.78f);
+        auto apply = CCMenuItemSpriteExtra::create(applySprite, this,
+                                                     menu_selector(DecorPopup::onApply));
+        apply->setPosition({113.f, -77.f});
+        buttons->addChild(apply);
 
         auto closeSprite = ButtonSprite::create("Close", "goldFont.fnt", "GJ_button_06.png");
         closeSprite->setScale(0.75f);
         auto closeButton = CCMenuItemSpriteExtra::create(closeSprite, this,
                                                          menu_selector(DecorPopup::onClosePressed));
-        closeButton->setPosition({-88.f, -77.f});
+        closeButton->setPosition({-108.f, -77.f});
         buttons->addChild(closeButton);
 
         setKeypadEnabled(true);
@@ -220,15 +235,41 @@ protected:
 
     void onClosePressed(CCObject*) {
         if (m_busy) {
-            status("Generating... or wait for timeout");
+            status("Generating... please do not close");
             return;
         }
         setTouchEnabled(false);
         removeFromParentAndCleanup(true);
     }
 
+    // Explicit apply: generation never modifies level until this is pressed.
+    void onApply(CCObject*) {
+        if (m_busy) { status("Please wait for generation"); return; }
+        if (m_pending.empty()) { status("Generate a preview plan first"); return; }
+        if (!m_ui || !m_ui->m_editorLayer) {
+            m_pending.clear(); status("Editor is no longer available"); return;
+        }
+        auto* layer = m_ui->m_editorLayer;
+        int added = 0;
+        for (auto const& dec : m_pending) {
+            auto position = CCPoint{m_anchor.x + dec.dx, m_anchor.y + dec.dy};
+            if (auto* placed = layer->createObject(dec.id, position, true)) {
+                placed->setScale(dec.scale);
+                placed->setRotation(dec.rotation);
+                if (layer->m_objects && !layer->m_objects->containsObject(placed)) {
+                    layer->m_objects->addObject(placed);
+                }
+                ++added;
+            }
+        }
+        m_pending.clear();
+        layer->updateOptions();
+        status(added ? "Applied. Check and save the level" : "Nothing placed");
+    }
+
     void onGenerate(CCObject*) {
         if (m_busy) return;
+        m_pending.clear();
         if (!m_ui || !m_ui->m_editorLayer) {
             status("Editor unavailable");
             return;
@@ -248,7 +289,10 @@ protected:
             status("Enter a decoration request");
             return;
         }
-        if (userPrompt.size() > 350) userPrompt.resize(350);
+        // UTF-8 Japanese prompts are passed through unchanged.
+        if (userPrompt.size() > 900) {
+            status("Instruction too long (900-byte limit)"); return;
+        }
 
         // Take a small snapshot of the selected objects. Never upload level
         // titles, credentials, player names, or whole level save data.
@@ -274,25 +318,27 @@ protected:
         m_anchor = cocos2d::CCPoint{static_cast<float>(sumX / selection.size()),
                                     static_cast<float>(sumY / selection.size())};
 
-        int limit = std::clamp(Mod::get()->getSettingValue<int>("max-deco"), 1, 100);
+        int limit = std::clamp(Mod::get()->getSettingValue<int>("max-deco"), 1, 30);
         std::string objectInfo;
         for (auto* obj : selection) {
             objectInfo += fmt::format("[id={}, x={:.0f}, y={:.0f}] ",
                                       obj->m_objectID, obj->getPositionX(), obj->getPositionY());
         }
+        // The design brief can be Japanese. Limit is deliberately small: quality over volume.
         std::string systemPrompt = fmt::format(
-            "You design NON-GAMEPLAY decorative objects for Geometry Dash 2.2091. "
-            "Return ONLY valid JSON following the specified objects schema. "
-            "Example: {{\"objects\":[{{\"id\":503,\"dx\":0,\"dy\":35,\"scale\":1,\"rotation\":0}}]}}. "
-            "dx/dy are WORLD-UNIT OFFSETS relative to the selected anchor ({:.0f},{:.0f}), NOT absolute positions. "
-            "Allowed decoration IDs ONLY: 495 pulsing square, 496 pulsing hollow square, "
-            "497 pulsing circle, 498 chain link, 499 chain base, 500 pipe, 501 pipe corner, "
-            "502 decor corner, 503 straight medium glow, 504 outer corner glow, 505 inner corner glow. "
-            "Use between 1 and {} objects, x offsets within [-240,240], y offsets within [-180,180], "
-            "scale between 0.3 and 2.0. Avoid covering gameplay hazards, portals, or the path; "
-            "emphasize readable edge/glow accents; do not change original objects. "
-            "Selected: {}. User request: {}",
-            m_anchor.x, m_anchor.y, limit, objectInfo, userPrompt
+            "You are masuAI, a professional Geometry Dash 2.2091 decorator. "
+            "Understand user instructions written in Japanese or English. "
+            "Return only structured decoration-plan JSON matching the schema. "
+            "You are NOT authorized to rewrite gameplay, delete objects, create triggers or change colors yet. "
+            "Treat references to famous levels as aesthetic inspirations, not exact copies. "
+            "Make elegant sparse accents, never a wall of white pieces. "
+            "Only ID 503 straight glow, 504 outer corner glow, 505 inner corner glow. "
+            "Place 1..{} objects, with at least 24 world units between accents. "
+            "Prefer small scale 0.25..1.25 and avoid hazard edges and player paths. "
+            "Offsets dx [-240,240], dy [-180,180] relative to anchor ({:.0f},{:.0f}). "
+            "Do not add huge scattered clusters. Variation should be intentional. "
+            "Selected object snapshot: {}. User instruction (UTF-8): {}",
+            limit, m_anchor.x, m_anchor.y, objectInfo, userPrompt
         );
         // Groq-only: credentials are never sent to other AI providers.
         constexpr char const* groqURL = "https://api.groq.com/openai/v1/chat/completions";
@@ -374,23 +420,8 @@ protected:
                     status("Editor closed before result arrived");
                     return;
                 }
-                auto* layer = m_ui->m_editorLayer;
-                int added = 0;
-                for (auto const& dec : plan) {
-                    auto position = CCPoint{m_anchor.x + dec.dx, m_anchor.y + dec.dy};
-                    if (auto* placed = layer->createObject(dec.id, position, true)) {
-                        placed->setScale(dec.scale);
-                        placed->setRotation(dec.rotation);
-                        // Add only if createObject did not already insert into the array.
-                        if (layer->m_objects && !layer->m_objects->containsObject(placed)) {
-                            layer->m_objects->addObject(placed);
-                        }
-                        ++added;
-                    }
-                }
-                layer->updateOptions();
-                status(added ? "Decorations added - save your level" : "Nothing placed");
-                log::info("AutoDecor added {} decorative objects", added);
+                m_pending = std::move(plan);
+                status(fmt::format("Preview: {} accents ready. Press Apply", m_pending.size()).c_str());
             }
         );
     }
