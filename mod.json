@@ -8,9 +8,9 @@
   },
   "id": "masumc.auto-decor",
   "name": "masu AutoDecor AI",
-  "version": "v0.4.0",
+  "version": "v0.5.0",
   "developer": "masuMC",
-  "description": "masuAI / Groq Japanese-prompt decoration preview for Geometry Dash. Narrow safe object palette; confirm before apply.",
+  "description": "masuAI Ultimate foundation: Japanese text plans, strict object validation, Groq integration. Other action adapters not implemented.",
   "settings": {
     "ai-model": {
       "name": "Groq Model ID",

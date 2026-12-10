@@ -1,0 +1,38 @@
+{
+  "instruction": "海をイメージした青と黄色のステージ。光を追加し、カメラの動きも考えて。",
+  "actions": [
+    {
+      "op": "create_object",
+      "id": 503,
+      "x": 30,
+      "y": 60,
+      "scale": 0.6,
+      "rotation": 0
+    },
+    {
+      "op": "set_object_color",
+      "target": "selected",
+      "channel": 101,
+      "r": 0,
+      "g": 160,
+      "b": 250
+    },
+    {
+      "op": "camera_effect",
+      "effect": "zoom",
+      "duration": 1.0,
+      "settings": {
+        "zoom": 1.1
+      }
+    },
+    {
+      "op": "create_trigger",
+      "id": 901,
+      "x": 100,
+      "y": 30,
+      "settings": {
+        "duration": 1.0
+      }
+    }
+  ]
+}

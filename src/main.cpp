@@ -37,6 +37,10 @@ namespace {
         }
     }
 
+    // Future object and trigger adapters must be registered individually here.
+    // Do not equate a valid numeric ID with a safe/fully configured GD trigger.
+    bool isSupportedObject(int id) { return isSafeDecoration(id); }
+
     float clampf(float n, float low, float high) {
         return std::max(low, std::min(high, n));
     }
@@ -74,7 +78,7 @@ namespace {
             if (static_cast<int>(out.size()) >= limit) break;
             if (!object.isObject()) continue;
             int id = static_cast<int>(object["id"].asInt().unwrapOr(0));
-            if (!isSafeDecoration(id)) continue;
+            if (!isSupportedObject(id)) continue;
             auto valueNum = [](matjson::Value const& val, double fallback) -> double {
                 auto d = val.asDouble();
                 if (d.isOk()) return d.unwrap();
@@ -184,14 +188,14 @@ protected:
         title->setPosition({center.x, center.y + 91.f});
         addChild(title);
 
-        auto instruction = CCLabelBMFont::create("Select objects, then describe decoration", "chatFont.fnt");
+        auto instruction = CCLabelBMFont::create("Select objects - Japanese prompts OK", "chatFont.fnt");
         instruction->setScale(0.65f);
         instruction->setPosition({center.x, center.y + 49.f});
         addChild(instruction);
 
-        m_textInput = TextInput::create(300.f, "e.g. glowing cyberpunk decoration", "chatFont.fnt");
+        m_textInput = TextInput::create(300.f, "Type Japanese or English instructions", "chatFont.fnt");
         m_textInput->setPosition({center.x, center.y + 13.f});
-        m_textInput->setString("blue neon glow, sparse and clean");
+        m_textInput->setString("blue neon, sparse and clean");
         addChild(m_textInput);
 
         m_status = CCLabelBMFont::create("masuAI / Groq: set API key and model in Settings", "chatFont.fnt");
@@ -242,7 +246,8 @@ protected:
         removeFromParentAndCleanup(true);
     }
 
-    // Explicit apply: generation never modifies level until this is pressed.
+    // Explicit apply: this is a TEXT PLAN confirmation, not a rendered visual preview.
+    // Generation never modifies the level until Apply is pressed.
     void onApply(CCObject*) {
         if (m_busy) { status("Please wait for generation"); return; }
         if (m_pending.empty()) { status("Generate a preview plan first"); return; }
@@ -290,8 +295,8 @@ protected:
             return;
         }
         // UTF-8 Japanese prompts are passed through unchanged.
-        if (userPrompt.size() > 900) {
-            status("Instruction too long (900-byte limit)"); return;
+        if (userPrompt.size() > 2400) {
+            status("Instruction too long (2400-byte limit)"); return;
         }
 
         // Take a small snapshot of the selected objects. Never upload level
@@ -326,13 +331,14 @@ protected:
         }
         // The design brief can be Japanese. Limit is deliberately small: quality over volume.
         std::string systemPrompt = fmt::format(
-            "You are masuAI, a professional Geometry Dash 2.2091 decorator. "
-            "Understand user instructions written in Japanese or English. "
+            "You are masuAI, a Japanese-language Geometry Dash 2.2091 design assistant. "
+            "Understand natural Japanese or English commands, including complex style descriptions. "
             "Return only structured decoration-plan JSON matching the schema. "
-            "You are NOT authorized to rewrite gameplay, delete objects, create triggers or change colors yet. "
+            "Supported actions in THIS installed engine are only sparse decorative accents. "
+            "Do NOT pretend to recolor, edit gameplay, create cameras, shaders, or triggers. "
             "Treat references to famous levels as aesthetic inspirations, not exact copies. "
             "Make elegant sparse accents, never a wall of white pieces. "
-            "Only ID 503 straight glow, 504 outer corner glow, 505 inner corner glow. "
+            "Only IDs 503, 504, 505 are currently supported. "
             "Place 1..{} objects, with at least 24 world units between accents. "
             "Prefer small scale 0.25..1.25 and avoid hazard edges and player paths. "
             "Offsets dx [-240,240], dy [-180,180] relative to anchor ({:.0f},{:.0f}). "
@@ -421,7 +427,7 @@ protected:
                     return;
                 }
                 m_pending = std::move(plan);
-                status(fmt::format("Preview: {} accents ready. Press Apply", m_pending.size()).c_str());
+                status(fmt::format("Plan: {} accents. Apply to place", m_pending.size()).c_str());
             }
         );
     }
