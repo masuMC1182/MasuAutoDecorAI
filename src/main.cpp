@@ -53,14 +53,20 @@ namespace {
     // Gemini's outer response includes a string containing inner JSON.
     std::vector<Decoration> parseResponse(matjson::Value const& response, int limit) {
         std::vector<Decoration> out;
-        auto candidates = response["candidates"].asArray().unwrapOrDefault();
+        auto candidatesResult = response["candidates"].asArray();
+        if (candidatesResult.isErr()) return out;
+        auto const& candidates = candidatesResult.unwrap();
         if (candidates.empty()) return out;
-        auto parts = candidates.front()["content"]["parts"].asArray().unwrapOrDefault();
+        auto partsResult = candidates.front()["content"]["parts"].asArray();
+        if (partsResult.isErr()) return out;
+        auto const& parts = partsResult.unwrap();
         if (parts.empty()) return out;
         auto text = parts.front()["text"].asString().unwrapOr("");
         auto planResult = matjson::parse(text);
         if (planResult.isErr()) return out;
-        auto objects = planResult.unwrap()["objects"].asArray().unwrapOrDefault();
+        auto objectsResult = planResult.unwrap()["objects"].asArray();
+        if (objectsResult.isErr()) return out;
+        auto const& objects = objectsResult.unwrap();
         for (auto const& object : objects) {
             if (!object.isObject() || static_cast<int>(out.size()) >= limit) break;
             int id = static_cast<int>(object["id"].asInt().unwrapOr(0));
