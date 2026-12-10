@@ -203,7 +203,7 @@ protected:
             sumX += obj->getPositionX();
             sumY += obj->getPositionY();
         }
-        m_anchor = {static_cast<float>(sumX / selection.size()),
+        m_anchor = cocos2d::CCPoint{static_cast<float>(sumX / selection.size()),
                     static_cast<float>(sumY / selection.size())};
 
         int limit = std::clamp(Mod::get()->getSettingValue<int>("max-deco"), 1, 100);
